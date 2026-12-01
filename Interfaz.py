@@ -449,6 +449,37 @@ def indexar_todos_los_documentos():
                                 
     return total_archivos, total_chunks
 
+# --- SINCRONIZACIÓN AUTOMÁTICA DESDE GOOGLE DRIVE AL INICIAR ---
+@st.cache_resource(show_spinner="Sincronizando biblioteca permanente desde Google Drive...")
+def sincronizar_desde_google_drive():
+    if "APPS_SCRIPT_URL" not in st.secrets:
+        return 0
+    try:
+        url_script = st.secrets["APPS_SCRIPT_URL"].strip()
+        resp = requests.get(url_script, timeout=90)
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("status") != "success":
+            return 0
+
+        archivos_descargados = 0
+        for item in data.get("files", []):
+            carpeta_dest = os.path.join(DOCS_DIR, item["linea"], item["area"], item["tipo"])
+            os.makedirs(carpeta_dest, exist_ok=True)
+            ruta_local = os.path.join(carpeta_dest, item["fileName"])
+            if not os.path.exists(ruta_local):
+                with open(ruta_local, "wb") as f:
+                    f.write(base64.b64decode(item["fileBase64"]))
+                archivos_descargados += 1
+
+        if archivos_descargados > 0 or not indice_tiene_datos():
+            indexar_todos_los_documentos()
+        return archivos_descargados
+    except Exception:
+        return 0
+
+sincronizar_desde_google_drive()
+
 def buscar_contexto(pregunta, linea=None, area=None, archivo=None, top_k=4, permitir_fallback=True):
     if not indice_tiene_datos():
         return []
@@ -558,7 +589,6 @@ st.markdown(f"""
     }}
     div[data-testid="column"] h3 {{ color: #FFD700 !important; border-bottom: 1px solid #FFFFFF; padding-bottom: 10px; }}
 
-    /* Barra de desplazamiento personalizada para el contenedor del Plan de Reacción */
     [data-testid="stVerticalBlockBorderWrapper"]::-webkit-scrollbar {{
         width: 8px;
     }}
@@ -750,7 +780,6 @@ if st.session_state.tab_activa == "plan":
 
     with c2:
         st.markdown("<h3>Plan de Reacción Validado</h3>", unsafe_allow_html=True)
-        # Contenedor con scroll independiente para leer el plan sin desplazar toda la interfaz
         contenedor_plan = st.container(height=540, border=False)
         with contenedor_plan:
             if btn:
@@ -828,14 +857,12 @@ Estructura obligatoria de tu respuesta:
 
                         st.markdown(respuesta_generada)
                         
-                        # --- MODO MANOS LIBRES (TEXT-TO-SPEECH) ---
                         st.markdown("#### 🎧 Modo Manos Libres (Asistencia por Voz)")
                         texto_a_voz = f"Plan de reacción para {area_sel} en {linea_sel}. {plan_generado_ia}"
                         audio_bytes = generar_audio_tts(texto_a_voz)
                         if audio_bytes:
                             st.audio(audio_bytes, format='audio/mp3')
 
-                        # --- TARJETAS DE EVIDENCIA CON ZOOM Y DESCARGA ---
                         evidencias_calc = obtener_evidencias_priorizadas(fragmentos_pdf) if fragmentos_pdf else []
                         if evidencias_calc:
                             st.divider()
