@@ -449,14 +449,14 @@ def indexar_todos_los_documentos():
                                 
     return total_archivos, total_chunks
 
-# --- SINCRONIZACIÓN AUTOMÁTICA DESDE GOOGLE DRIVE AL INICIAR ---
+# --- SINCRONIZACIÓN AUTOMÁTICA DESDE GOOGLE DRIVE (DESCARGA INDIVIDUAL POR FILE_ID) ---
 @st.cache_resource(show_spinner="Sincronizando biblioteca permanente desde Google Drive...")
 def sincronizar_desde_google_drive():
     if "APPS_SCRIPT_URL" not in st.secrets:
         return 0
     try:
         url_script = st.secrets["APPS_SCRIPT_URL"].strip()
-        resp = requests.get(url_script, timeout=90)
+        resp = requests.get(url_script, timeout=30)
         resp.raise_for_status()
         data = resp.json()
         if data.get("status") != "success":
@@ -467,15 +467,19 @@ def sincronizar_desde_google_drive():
             carpeta_dest = os.path.join(DOCS_DIR, item["linea"], item["area"], item["tipo"])
             os.makedirs(carpeta_dest, exist_ok=True)
             ruta_local = os.path.join(carpeta_dest, item["fileName"])
-            if not os.path.exists(ruta_local):
-                with open(ruta_local, "wb") as f:
-                    f.write(base64.b64decode(item["fileBase64"]))
-                archivos_descargados += 1
+            if not os.path.exists(ruta_local) and item.get("fileId"):
+                r_file = requests.get(url_script, params={"fileId": item["fileId"]}, timeout=60)
+                d_file = r_file.json()
+                if d_file.get("status") == "success" and d_file.get("fileBase64"):
+                    with open(ruta_local, "wb") as f:
+                        f.write(base64.b64decode(d_file["fileBase64"]))
+                    archivos_descargados += 1
 
         if archivos_descargados > 0 or not indice_tiene_datos():
             indexar_todos_los_documentos()
         return archivos_descargados
-    except Exception:
+    except Exception as e:
+        st.warning(f"Aviso de sincronización Drive: {e}")
         return 0
 
 sincronizar_desde_google_drive()
